@@ -18,8 +18,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.10.0"),
-        // Pure-Swift 7z reader. HVSC ships only 7z and AppSandbox forbids
-        // shelling out to /usr/bin/tar.
+        // Zip reader for Winamp skins (.wsz).
         .package(url: "https://github.com/tsolomko/SWCompression.git", from: "4.8.6"),
     ],
     targets: [
@@ -51,12 +50,14 @@ let package = Package(
             dependencies: ["CSIDEngine"],
             path: "Sources/SIDEngine"
         ),
+        // macOS's own libarchive, for unpacking HVSC's 7z archive in-process.
+        .systemLibrary(name: "CLibArchive", path: "Sources/CLibArchive"),
         .target(
             name: "SIDCatalog",
             dependencies: [
                 "SIDEngine",
+                "CLibArchive",
                 .product(name: "GRDB", package: "GRDB.swift"),
-                .product(name: "SWCompression", package: "SWCompression"),
             ],
             path: "Sources/SIDCatalog"
         ),

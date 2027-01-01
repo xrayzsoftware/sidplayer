@@ -72,7 +72,7 @@ case "download":
             }
             fflush(stdout)
         case .extracting:
-            print("\n  extracting via bsdtar…")
+            print("\n  extracting…")
         case .done:
             break
         }

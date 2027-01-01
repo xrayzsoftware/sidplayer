@@ -183,4 +183,82 @@ final class HVSCIndexerTests: XCTestCase {
                               atomically: true, encoding: .utf8)
         return root
     }
+
+    // MARK: - Archive extraction
+
+    /// HVSC #86 switched to PPMd and BCJ2, which broke the download. Each
+    /// archive holds the same two-file synthetic tree, packed with one of them.
+    func testExtractsCompressionMethodsUsedByHVSC() throws {
+        var tune = Data("PSID".utf8)
+        for _ in 0..<40 {
+            tune.append(contentsOf: [0xE8, 1, 2, 0, 0, 0x0F, 0x84, 3, 0, 0, 0, 0x90])
+        }
+        for (method, archive) in [("PPMd", Self.ppmdArchive), ("BCJ2", Self.bcj2Archive)] {
+            let out = try extract(archive)
+            defer { try? FileManager.default.removeItem(at: out.deletingLastPathComponent()) }
+            let root = try HVSCDownloader.locateHVSCRoot(under: out)
+            XCTAssertEqual(root.lastPathComponent, "C64Music", method)
+            XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("MUSICIANS/Tune.sid")), tune, method)
+            XCTAssertEqual(
+                try String(contentsOf: root.appendingPathComponent("DOCUMENTS/Songlengths.md5"), encoding: .utf8),
+                "[Database]\n; /MUSICIANS/Tune.sid\n", method
+            )
+        }
+    }
+
+    func testExtractionRejectsDamagedArchives() throws {
+        var damaged = try XCTUnwrap(Data(base64Encoded: Self.ppmdArchive, options: .ignoreUnknownCharacters))
+        damaged[60] ^= 0xFF  // inside the packed data, past the 32-byte header
+        XCTAssertThrowsError(try extract(damaged.base64EncodedString()))
+        XCTAssertThrowsError(try extract(Data("not an archive".utf8).base64EncodedString()))
+    }
+
+    /// The archive's only entry is "../evil.txt".
+    func testExtractionRejectsPathsOutsideDestination() throws {
+        XCTAssertThrowsError(try extract(Self.escapingArchive)) { error in
+            XCTAssertEqual(error as? HVSCError, .extractionFailed("rejected unsafe path: ../evil.txt"))
+        }
+    }
+
+    /// Unpacks into `<unique temp dir>/out`. On failure, checks that nothing
+    /// was written beside `out` and cleans up.
+    private func extract(_ base64: String) throws -> URL {
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory.appendingPathComponent("hvsc-extract-\(UUID().uuidString)")
+        let out = work.appendingPathComponent("out")
+        try fm.createDirectory(at: out, withIntermediateDirectories: true)
+        let archive = work.appendingPathComponent("test.7z")
+        do {
+            try XCTUnwrap(Data(base64Encoded: base64, options: .ignoreUnknownCharacters)).write(to: archive)
+            try HVSCDownloader.extractArchive(at: archive, into: out)
+            return out
+        } catch {
+            XCTAssertEqual(try fm.contentsOfDirectory(atPath: work.path).sorted(), ["out", "test.7z"])
+            try? fm.removeItem(at: work)
+            throw error
+        }
+    }
+
+    private static let ppmdArchive = """
+        N3q8ryccAAT8cjFj9AAAAAAAAAAiAAAAAAAAANBcK+4AWuguRfRc7SY80dzcjcBpFvmWMaDZ9v1EsQbrJXo/IUcWMiu8UaVmYwfz
+        JMRM05Ggj+wAAAAAAACBMweuD9FqxaCgkKB3sP76/VBDE7yePTF62ZCfZUUAkhyVvGOYb4QP7+SDfNQ1DnRtbcBQsWuQsPNXqyj8
+        Zl7Mp+BPGfGmL0c1K+lUvt827MVfdnbjnJukU/HIjt7rYca3noJg2c6fWSkjthpZ8IB/jTfUnGydF6AS7lYdPqIqduyxjEWwo2kK
+        JpLF9TFK8qL8gJOxLuX2pbKMHdyQb0jRQtudAPlne4SW39t17e6Gx7mIvXG0q4rAAAAAFwY3AQmAvQAHCwEAASMDAQEFXQAQAAAM
+        gWIKAdy3BzEAAA==
+        """
+
+    private static let bcj2Archive = """
+        N3q8ryccAAQiAfFgZwEAAAAAAAAjAAAAAAAAAAo1hM8ALZEIiXo4aiz4AmfO19SYQpUhCl5hV3j8B3mfOzUMqYA5cxqMGRWtiUUb
+        33+oKdo05ppbQqKVpG4AKsAAAFUJco3Ax3ArtgAAAAAAAABoC0DZA4hbS6E3yq2Hi2VFJm3Z5ivqcE5Fy1mF4/NkuxuEQ5ah5E64
+        oKDfjoMZmxX/ySafN2KoZTZoLMep4Ypqc3y3AAAAgTMHrm3CI6E6jKCKFEy9uv8qoHDd7DnbjUYFULvM72UZ660u3bxmnD09f6cO
+        vnKcLvi+b3ojQ9QPCpQ74PffGcwUIBjj9CTUGqzuspmnlNaOLgJC+YVEs5wJtft9bGWAt68C9X1r9lgYr7o1+lNWElrnP08SiDW8
+        gqOFFrQiQmDglsNydi5mCVKGyaGaGQdA5nR1WwGe31vXkNAcb0xmMNodXuJ7H7ZKPeOlIhJVpgTdDrF67j1EEoBhyuyONc6IQGlB
+        4HYcEIG/Ob75gjRAFkAAABcGgJIBCYDVAAcLAQABIwMBAQVdABAAAAyBkgoBi2fH9gAA
+        """
+
+    private static let escapingArchive = """
+        N3q8ryccAAO13t8RDwAAAAAAAABuAAAAAAAAACphgr4AMp2JVl6w8N7///17cAABBAYAAQkPAAcLAQABIwMBAQVdAACAAAwFAAgK
+        AXrNP7cAAAUBERkALgAuAC8AZQB2AGkAbAAuAHQAeAB0AAAAFAoBAMtxec/Mmd0BEgoBAMtxec/Mmd0BEwoBALhwec/Mmd0BFQYB
+        ACCApIEAAA==
+        """
 }

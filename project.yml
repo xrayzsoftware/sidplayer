@@ -65,7 +65,7 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         DEVELOPMENT_TEAM: ""
         ENABLE_HARDENED_RUNTIME: NO
-        # 7z extraction now uses SWCompression (pure-Swift), so no more
+        # 7z extraction calls macOS's libarchive in-process, so no more
         # /usr/bin/tar shell-out, so we can run inside the App Sandbox.
         CODE_SIGN_ENTITLEMENTS: App/SIDPlayer.entitlements
         ENABLE_APP_SANDBOX: YES

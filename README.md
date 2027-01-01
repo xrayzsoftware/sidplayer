@@ -16,7 +16,7 @@ Built on [libsidplayfp](https://github.com/libsidplayfp/libsidplayfp) for cycle-
 
 ## Features
 
-- **One-click HVSC bootstrap.** Discovers the latest release via `hvsc.c64.org/api/v1/version/7z`, downloads the ~640 MB archive, extracts it with a pure-Swift 7z reader (SWCompression — no shell-out, so the app stays inside the App Sandbox), parses every `.sid` header into a SQLite catalog, and matches each tune to its HVSC `Songlengths.md5` entry.
+- **One-click HVSC bootstrap.** Discovers the latest release via `hvsc.c64.org/api/v1/version/7z`, downloads the ~640 MB archive, extracts it in-process with macOS's own libarchive (no shell-out, so the app stays inside the App Sandbox), parses every `.sid` header into a SQLite catalog, and matches each tune to its HVSC `Songlengths.md5` entry.
 - **Six-tab catalog browser**: All (~60k tunes with FTS5 full-text search), Favorites (★ persisted), Browse (HVSC directory tree with breadcrumb), Recent (play history), Top (Most-Played), and Playlists.
 - **reSIDfp emulation core** — full-quality analog model with tunable 6581 and 8580 filter curves (dark ↔ bright), persisted across launches. The lightweight SIDLite core still drives the per-voice visualizer engines.
 - **Search filters** — narrow results by SID model (6581/8580), clock speed (PAL/NTSC), and year range, combined with text search.

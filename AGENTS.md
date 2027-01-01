@@ -184,7 +184,7 @@ The Xcode project is generated from `project.yml` via `xcodegen generate`. Hand-
 
 ### App Sandbox
 The app runs under macOS App Sandbox. This means:
-- No shelling out to system binaries (hence SWCompression for 7z instead of `/usr/bin/tar`).
+- No shelling out to system binaries (hence the system libarchive, called in-process through `CLibArchive`, for 7z instead of `/usr/bin/tar`).
 - HVSC directory access requires a security-scoped bookmark (see `HVSCBookmark.swift`).
 - Network access is allowed (needed for HVSC download).
 - Do not add entitlements without understanding the sandbox impact.
@@ -201,7 +201,7 @@ macOS 14.0 (Sonoma). Do not use APIs introduced after 14.0 without a `@available
 
 - **Swift 5.9**, strict concurrency is not yet enforced but avoid new `@unchecked Sendable` unless you understand the existing threading model.
 - **SwiftUI + `@Observable`** for all new UI. Do not use `ObservableObject` / `@Published` — the codebase has migrated to the `Observation` framework macro.
-- **No third-party UI frameworks**. The only dependencies are GRDB (database) and SWCompression (7z). Do not add new package dependencies without a strong reason.
+- **No third-party UI frameworks**. The only dependencies are GRDB (database) and SWCompression (zip, for Winamp skins). 7z uses macOS's own libarchive. Do not add new package dependencies without a strong reason.
 - **Error handling**: propagate errors with `throws`; surface to the user via `AppState.lastError` or inline UI feedback. Do not silently swallow errors in non-viz code paths.
 - **Naming**: follow Swift API design guidelines. Existing public types use descriptive noun names (`TuneRow`, `CatalogDB`, `HVSCSource`). Do not abbreviate.
 - **Comments**: the codebase has detailed inline comments explaining non-obvious threading decisions and emulator quirks. Preserve and extend them for any non-trivial addition.

@@ -1,8 +1,8 @@
 import Foundation
-import SWCompression
+import CLibArchive
 
-/// Downloads the latest HVSC archive (7z) and extracts it via SWCompression's
-/// pure-Swift 7z reader. Apple's `Compression` framework doesn't understand
+/// Downloads the latest HVSC archive (7z) and extracts it with
+/// macOS's libarchive. Apple's `Compression` framework doesn't understand
 /// 7z, and the App Sandbox forbids shelling out to /usr/bin/tar.
 public final class HVSCDownloader: NSObject, @unchecked Sendable {
     public struct Phase: Sendable, Equatable {
@@ -65,7 +65,7 @@ public final class HVSCDownloader: NSObject, @unchecked Sendable {
         let tmp = fm.temporaryDirectory
             .appendingPathComponent("hvsc-\(version).7z", isDirectory: false)
         if fm.fileExists(atPath: tmp.path) { try? fm.removeItem(at: tmp) }
-        // Remove the ~250 MB archive however we exit — an extraction failure
+        // Remove the archive however we exit — an extraction failure
         // used to leak it in the temp directory.
         defer { try? fm.removeItem(at: tmp) }
 
@@ -77,12 +77,8 @@ public final class HVSCDownloader: NSObject, @unchecked Sendable {
             }
         )
 
-        // 2. Extract via SWCompression's pure-Swift 7z reader. The whole 7z
-        // is mapped into memory (≈250 MB for current HVSC) and
-        // `SevenZipContainer.open` decompresses *every* entry's payload up
-        // front (≈450 MB; the library has no per-entry API for solid
-        // archives), so peak memory is roughly archive + extracted size.
-        // Sandbox-safe — no Process spawn.
+        // 2. Extract with macOS's libarchive, in-process (sandbox-safe — no
+        // Process spawn) and one entry at a time.
         //
         // Extract into a sibling staging dir and swap it in only after the
         // tree validates, so a failure part-way (OOM kill, disk full, corrupt
@@ -94,24 +90,7 @@ public final class HVSCDownloader: NSObject, @unchecked Sendable {
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: staging) }
 
-        do {
-            let archiveData = try Data(contentsOf: tmp, options: [.mappedIfSafe])
-            var entries = try SevenZipContainer.open(container: archiveData)
-            // Consume from the end so each entry's payload is released as
-            // soon as it has been written.
-            var n = 0
-            while let entry = entries.popLast() {
-                n += 1
-                if n % 500 == 0 { try Task.checkCancellation() }
-                try Self.extract(entry: entry, into: staging)
-            }
-        } catch let err as HVSCError {
-            throw err
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw HVSCError.extractionFailed("7z: \(error.localizedDescription)")
-        }
+        try Self.extractArchive(at: tmp, into: staging)
 
         // 3. Locate the C64Music root inside the extracted tree (HVSC archives
         // wrap content in a single top-level dir, name varies by release) and
@@ -134,30 +113,68 @@ public final class HVSCDownloader: NSObject, @unchecked Sendable {
         return Result(version: version, source: source)
     }
 
-    /// Writes a single 7z entry to disk under `destination`. Rejects
-    /// absolute paths and `..` components so a malicious archive can't
-    /// escape the destination tree.
-    private static func extract(entry: SevenZipEntry, into destination: URL) throws {
-        let name = entry.info.name
-        guard !name.isEmpty, !name.hasPrefix("/") else { return }
-        let components = name.split(separator: "/").map(String.init)
-        guard !components.contains("..") else {
-            throw HVSCError.extractionFailed("rejected path with ..: \(name)")
+    /// Unpacks the 7z archive at `archiveURL` into `destination`. Rejects
+    /// absolute paths and `..` components so a malicious archive can't escape
+    /// the destination tree.
+    ///
+    /// HVSC picks its compression methods per release (#86 uses PPMd and BCJ2),
+    /// so this needs a reader that covers what 7-Zip itself writes.
+    static func extractArchive(at archiveURL: URL, into destination: URL) throws {
+        guard let archive = archive_read_new() else {
+            throw HVSCError.extractionFailed("7z: couldn't create the archive reader")
         }
-        let outURL = components.reduce(destination) { $0.appendingPathComponent($1) }
-        let fm = FileManager.default
+        defer { archive_read_free(archive) }
+        func failure() -> HVSCError {
+            let reason = archive_error_string(archive).map { String(cString: $0) } ?? "unreadable archive"
+            return .extractionFailed("7z: \(reason)")
+        }
 
-        switch entry.info.type {
-        case .directory:
-            try fm.createDirectory(at: outURL, withIntermediateDirectories: true)
-        case .regular:
-            let parent = outURL.deletingLastPathComponent()
-            try fm.createDirectory(at: parent, withIntermediateDirectories: true)
-            let data = entry.data ?? Data()
-            try data.write(to: outURL, options: .atomic)
-        default:
-            // Symlinks, devices, etc. — HVSC archives don't use them.
-            break
+        guard archive_read_support_format_7zip(archive) == ARCHIVE_OK,
+              archive_read_open_filename(archive, archiveURL.path, 1 << 20) == ARCHIVE_OK
+        else { throw failure() }
+
+        let fm = FileManager.default
+        var buffer = [UInt8](repeating: 0, count: 256 * 1024)
+        var n = 0
+        while true {
+            n += 1
+            if n % 500 == 0 { try Task.checkCancellation() }
+
+            var next: OpaquePointer?
+            let status = archive_read_next_header(archive, &next)
+            if status == ARCHIVE_EOF { return }
+            // A warning still yields a usable entry; anything below it doesn't.
+            guard status >= ARCHIVE_WARN, let entry = next else { throw failure() }
+
+            guard let rawName = archive_entry_pathname_utf8(entry) else {
+                throw HVSCError.extractionFailed("7z: entry with an unreadable name")
+            }
+            let name = String(cString: rawName)
+            let components = name.split(separator: "/").map(String.init)
+            guard !name.hasPrefix("/"), !components.contains("..") else {
+                throw HVSCError.extractionFailed("rejected unsafe path: \(name)")
+            }
+            guard !components.isEmpty else { continue }
+            let outURL = components.reduce(destination) { $0.appendingPathComponent($1) }
+
+            switch archive_entry_filetype(entry) {
+            case S_IFDIR:
+                try fm.createDirectory(at: outURL, withIntermediateDirectories: true)
+            case S_IFREG:
+                var data = Data()
+                while true {
+                    let count = archive_read_data(archive, &buffer, buffer.count)
+                    // Negative covers a failed checksum as well as a bad stream.
+                    guard count >= 0 else { throw failure() }
+                    if count == 0 { break }
+                    data.append(contentsOf: buffer[..<count])
+                }
+                try fm.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: outURL)
+            default:
+                // Symlinks, devices, etc. — HVSC archives don't use them.
+                break
+            }
         }
     }
 
