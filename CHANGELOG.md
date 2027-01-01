@@ -2,7 +2,7 @@
 
 All notable changes to SID Player. Releases are signed and notarized DMGs for Apple silicon (macOS 14+), attached to each [GitHub release](https://github.com/xrayzsoftware/sidplayer/releases).
 
-## Unreleased
+## 0.15 — 2027-01-01
 
 ### Fixed
 - **Download HVSC failed with "SevenZipError error 8"** — HVSC #86 is packed with compression methods (PPMd and BCJ2) the app's 7z reader did not support. Archives are now unpacked with macOS's own libarchive.

@@ -51,8 +51,8 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: "SID Player talks to a C64 Ultimate on your network to play tunes on real hardware."
-        CFBundleShortVersionString: "0.14"
-        CFBundleVersion: "14"
+        CFBundleShortVersionString: "0.15"
+        CFBundleVersion: "15"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sidplayer.app
